@@ -3,12 +3,12 @@
 Rezepte aus Instagram- und Facebook-Reels sammeln. Link einfügen oder an die App teilen, der Server lädt das Reel,
 transkribiert den Ton, schaut sich Standbilder an und legt mit einer KI ein deutsches Rezept an (Kategorie Kochen oder Backen).
 
-Dieser Stand enthält **Datenbank und Backend**. Die PWA folgt als nächster Schritt.
+Enthalten sind **Datenbank, Import-Dienst und die App (PWA)** für Android.
 
 ## Aufbau
 
 ```
-PWA (folgt)  ──►  Supabase (self-hosted)  ◄──  rezepte-worker (Docker)
+PWA (web/)   ──►  Supabase (self-hosted)  ◄──  rezepte-worker (Docker)
                   ├─ Auth: 3 Logins            ├─ yt-dlp: Caption, Video, Vorschaubild
                   ├─ recipes, import_jobs,     ├─ faster-whisper: Ton → Text (lokal, kostenlos)
                   │  favorites, profiles       ├─ ffmpeg: 4 Standbilder
@@ -87,7 +87,40 @@ docker compose run --rm rezepte-worker python -m app.cli "https://www.instagram.
 docker compose run --rm rezepte-worker python -m app.cli "<link>" --ohne-ki
 ```
 
-## Für die PWA (nächster Schritt)
+## Die App (PWA)
+
+Liegt in `web/`: Rezeptliste mit Kochen/Backen, Suche, Favoriten pro Person, Link einfügen,
+Import-Fortschritt live, Rezept mit Link zum Video, Hinweis „Bitte prüfen“, Bearbeiten, Löschen
+und **PDF zum Ausdrucken** (helles A4-Layout mit Kästchen zum Abhaken; auf dem Handy öffnet sich das
+Teilen-Menü, so lässt sich das PDF z. B. per WhatsApp oder Mail weiterschicken). „Drucken“ öffnet den
+Druckdialog von Android direkt.
+
+### Starten
+
+1. In der `.env` `SUPABASE_PUBLIC_URL` (öffentliche HTTPS-Adresse von Supabase) und `SUPABASE_ANON_KEY` eintragen.
+2. `docker compose up -d --build rezepte-app`. Die App läuft dann auf Port 8080.
+3. Im Nginx Proxy Manager einen Proxy Host anlegen, z. B. `rezepte.deine-domain.de` → `rezepte-app:80`
+   (oder `server-ip:8080`) mit SSL-Zertifikat. **Ohne HTTPS lässt sich die App nicht installieren.**
+4. In Supabase unter Authentication → URL Configuration die App-Adresse als Site URL eintragen.
+
+### Aufs Handy holen (Android)
+
+Die Adresse in **Chrome** öffnen, anmelden, dann Menü ⋮ → **App installieren**. Danach steht „Rezepte“
+auf dem Startbildschirm und im **Teilen-Menü** von Instagram und Facebook: Reel → Teilen → Rezepte,
+der Import startet von selbst. Falls „Rezepte“ im Teilen-Menü fehlt: einmal die App öffnen und Chrome
+neu starten; Android nimmt neue Teilen-Ziele manchmal erst danach auf.
+
+### Entwickeln
+
+```bash
+cd web && npm install
+npm run dev            # ohne Eintrag in public/config.js startet der Demo-Modus mit Beispielrezepten
+npm test               # Tests für Link-Erkennung und Zutaten-Umwandlung
+```
+
+`http://localhost:5173/?demo` erzwingt den Demo-Modus, auch wenn Supabase eingetragen ist.
+
+### Supabase-Aufrufe der App
 
 Die App nutzt nur den öffentlichen `anon`-Schlüssel, alles Weitere regeln die RLS-Regeln:
 
@@ -97,7 +130,7 @@ Die App nutzt nur den öffentlichen `anon`-Schlüssel, alles Weitere regeln die 
 | Fortschritt anzeigen | Realtime auf `import_jobs` (Spalten `status`, `progress`, `error`, `recipe_id`) |
 | Erneut versuchen | `rpc('retry_import_job', { job_id })` |
 | Liste Kochen/Backen | `select` auf `recipes` mit `category` |
-| Suche | `.textSearch('search', 'langosch', { config: 'german', type: 'websearch' })` |
+| Suche | in der App über Titel, Schlagwörter und Zutaten (die Sammlung ist klein) |
 | Bild anzeigen | `storage.from('rezept-bilder').createSignedUrl(image_path, 3600)` |
 | Rezept bearbeiten | `update` auf `recipes` (alle dürfen, gemeinsame Sammlung) |
 | Löschen | nur wer das Rezept hinzugefügt hat |
