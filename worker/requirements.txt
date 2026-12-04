@@ -1,4 +1,5 @@
 anthropic==2.17.0          # nur für KI_ANBIETER=claude
+google-genai==3.6.1        # nur für KI_ANBIETER=gemini
 httpx>=0.28
 supabase==2.34.1
 faster-whisper==1.2.1
