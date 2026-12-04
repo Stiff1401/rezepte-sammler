@@ -63,6 +63,10 @@ ollama pull qwen3-vl:8b-instruct     # ca. 6 GB, läuft auf CPU mit 16 GB RAM
   Container es erreicht, in `systemctl edit ollama` `Environment="OLLAMA_HOST=0.0.0.0"` setzen und
   `systemctl restart ollama`. Port 11434 dabei in der Firewall nicht nach außen öffnen.
 - **Ollama als Docker-Container:** `OLLAMA_URL=http://ollama:11434` und beide Container ins selbe Netz hängen.
+- **Schnell und kostenlos: Google Gemini.** `KI_ANBIETER=gemini` und `GEMINI_API_KEY` (von
+  https://aistudio.google.com/apikey) setzen. Ein Rezept dauert dann etwa eine Minute. Die kostenlose Stufe hat
+  ein Tageslimit, das für eine Familie reicht; Google darf Daten aus der Gratis-Stufe zur Verbesserung nutzen.
+  Mit 16 GB RAM und Supabase auf demselben Server ist das meist die bessere Wahl als Ollama.
 - Lieber Claude statt Ollama? `KI_ANBIETER=claude` und `ANTHROPIC_API_KEY` setzen. Claude ist genauer,
   kostet aber pro Rezept ein paar Cent.
 

@@ -252,9 +252,76 @@ class ClaudeExtractor:
         return response.parsed_output, response.model
 
 
-def make_extractor(settings) -> "OllamaExtractor | ClaudeExtractor":
+# ---------------------------------------------------------------------------
+# Google Gemini (kostenlose Stufe reicht für ein paar Rezepte am Tag)
+# ---------------------------------------------------------------------------
+class GeminiExtractor:
+    def __init__(self, model: str):
+        import os
+
+        from google import genai  # nur nötig, wenn Gemini genutzt wird
+        from google.genai import errors, types
+
+        key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not key:
+            raise SystemExit("KI_ANBIETER=gemini, aber GEMINI_API_KEY ist leer (Schlüssel: https://aistudio.google.com/apikey).")
+        self._errors = errors
+        self._types = types
+        self.client = genai.Client(api_key=key)
+        self.model = model
+
+    def check(self) -> None:
+        pass
+
+    def extract(self, prompt: str, frames: list[Frame]) -> tuple[RecipeExtraction, str]:
+        t, errors = self._types, self._errors
+        contents: list = []
+        for frame in frames:
+            contents.append(f"Standbild bei {frame.seconds:.0f} s:")
+            contents.append(t.Part.from_bytes(data=frame.jpeg, mime_type="image/jpeg"))
+        contents.append(prompt)
+        config = t.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            temperature=0.2,
+            response_mime_type="application/json",
+            response_json_schema=RECIPE_SCHEMA,
+        )
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                resp = self.client.models.generate_content(model=self.model, contents=contents, config=config)
+            except errors.ServerError as exc:
+                raise AIUnavailable(f"Gemini vorübergehend nicht erreichbar: {exc}") from exc
+            except errors.ClientError as exc:
+                if exc.code == 429:
+                    raise AIUnavailable("Gemini-Tageslimit oder Minutenlimit erreicht, später erneut versuchen.") from exc
+                if exc.code in (401, 403) or "API_KEY" in str(exc).upper():
+                    raise AIConfigError("Der Gemini-API-Schlüssel auf dem Server ist ungültig.") from exc
+                if exc.code == 404:
+                    raise AIConfigError(f"Gemini-Modell '{self.model}' gibt es nicht. GEMINI_MODEL in der .env prüfen.") from exc
+                raise
+            except Exception as exc:  # noqa: BLE001 - Netzwerkfehler
+                if "timeout" in type(exc).__name__.lower() or "connect" in type(exc).__name__.lower():
+                    raise AIUnavailable(f"Gemini nicht erreichbar: {exc}") from exc
+                raise
+            try:
+                recipe = RecipeExtraction.model_validate_json(resp.text or "")
+            except ValidationError as exc:
+                last_error = exc
+                log.warning("Gemini-Antwort ungültig (Versuch %s): %s", attempt + 1, str(exc)[:200])
+                continue
+            usage = resp.usage_metadata
+            log.info("Gemini %s: %s Prompt- / %s Antwort-Tokens", self.model,
+                     getattr(usage, "prompt_token_count", None), getattr(usage, "candidates_token_count", None))
+            return recipe, f"gemini:{self.model}"
+        raise RuntimeError(f"Gemini hat kein gültiges Rezept geliefert: {str(last_error)[:200]}")
+
+
+def make_extractor(settings) -> "OllamaExtractor | ClaudeExtractor | GeminiExtractor":
+    if settings.ai_provider == "gemini":
+        return GeminiExtractor(settings.gemini_model)
     if settings.ai_provider == "claude":
         return ClaudeExtractor(settings.claude_model, settings.claude_effort)
     if settings.ai_provider == "ollama":
         return OllamaExtractor(settings.ollama_url, settings.ollama_model, settings.ollama_num_ctx)
-    raise SystemExit(f"Unbekannter KI_ANBIETER '{settings.ai_provider}' (erlaubt: ollama, claude)")
+    raise SystemExit(f"Unbekannter KI_ANBIETER '{settings.ai_provider}' (erlaubt: ollama, gemini, claude)")
