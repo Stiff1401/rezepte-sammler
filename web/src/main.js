@@ -225,7 +225,7 @@ const confirmSheet = (text, ok, danger) =>
 // ---------------------------------------------------------------------------
 function viewLogin(error) {
   app.innerHTML = `<form class="login" id="login" autocomplete="on">
-    <div class="pic impic">${plateSvg({ id: 'login', category: 'kochen' })}</div>
+    <img class="logo-big" src="/icons/logo.svg" alt="Logo">
     <h1>Unsere <em>Rezepte</em></h1>
     <p class="sub" style="text-align:center">Bitte melde dich an.</p>
     <label for="email">E-Mail</label>
@@ -254,7 +254,7 @@ function viewHome() {
   for (const r of S.recipes) counts[r.category]++
   const myName = S.names[S.me?.id] || ''
   app.innerHTML = `
-    <div class="head"><div>
+    <div class="head"><img class="logo-sm" src="/icons/logo.svg" alt=""><div>
       <h1>${S.favOnly ? 'Meine <em>Favoriten</em>' : 'Unsere <em>Rezepte</em>'}</h1>
       <p class="sub">${S.recipes.length} ${S.recipes.length === 1 ? 'Rezept' : 'Rezepte'} in der Sammlung</p>
     </div><button class="avatar" id="acct" aria-label="Konto">${esc((myName || '?').slice(0, 1).toUpperCase())}</button></div>
