@@ -1,4 +1,7 @@
-"""Aus Beschreibung, Transkript und Standbildern mit Claude ein strukturiertes deutsches Rezept machen."""
+"""Aus Beschreibung, Transkript und Standbildern per KI ein strukturiertes deutsches Rezept machen.
+
+Zwei Anbieter: Ollama (lokal auf dem eigenen Server, Standard) oder Claude (Anthropic-API, optional).
+"""
 
 from __future__ import annotations
 
@@ -6,8 +9,8 @@ import base64
 import logging
 from typing import Literal, Optional
 
-import anthropic
-from pydantic import BaseModel, Field
+import httpx
+from pydantic import BaseModel, Field, ValidationError
 
 from .media import Frame
 from .transcribe import Transcript
@@ -71,7 +74,15 @@ class ExtractionRefused(Exception):
     pass
 
 
-def build_user_content(
+class AIUnavailable(Exception):
+    """KI vorübergehend nicht erreichbar (Auftrag wird später erneut versucht)."""
+
+
+class AIConfigError(Exception):
+    """KI falsch eingerichtet (z. B. Modell fehlt, Schlüssel ungültig). Erneut versuchen hilft nicht."""
+
+
+def build_prompt(
     *,
     url: str,
     author: str | None,
@@ -80,15 +91,7 @@ def build_user_content(
     transcript: Transcript | None,
     frames: list[Frame],
     category_hint: str | None,
-) -> list[dict]:
-    content: list[dict] = []
-    for frame in frames:
-        content.append({"type": "text", "text": f"Standbild bei {frame.seconds:.0f} s:"})
-        content.append({
-            "type": "image",
-            "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.standard_b64encode(frame.jpeg).decode()},
-        })
-
+) -> str:
     if transcript:
         transcript_block = (
             f"<transkript sprache=\"{transcript.language}\" sicherheit=\"{transcript.language_probability}\" "
@@ -96,49 +99,162 @@ def build_user_content(
         )
     else:
         transcript_block = "<transkript>Keine Sprache erkannt (vermutlich nur Musik).</transkript>"
-
-    hint = (
-        f"\nDer Nutzer hat die Kategorie \"{category_hint}\" vorgegeben. Verwende sie."
-        if category_hint else ""
+    frames_note = (
+        f"Dazu kommen {len(frames)} Standbilder aus dem Video (bei "
+        + ", ".join(f"{f.seconds:.0f} s" for f in frames) + ").\n"
+        if frames else ""
     )
-    content.append({
-        "type": "text",
-        "text": (
-            f"<quelle>\nLink: {url}\nKanal: {author or 'unbekannt'}\nTitel: {title or '-'}\n</quelle>\n"
-            f"<caption>\n{caption or '(keine Beschreibung)'}\n</caption>\n"
-            f"{transcript_block}\n\n"
-            f"Erstelle daraus das Rezept.{hint}"
-        ),
-    })
-    return content
+    hint = f"\nDer Nutzer hat die Kategorie \"{category_hint}\" vorgegeben. Verwende sie." if category_hint else ""
+    return (
+        f"<quelle>\nLink: {url}\nKanal: {author or 'unbekannt'}\nTitel: {title or '-'}\n</quelle>\n"
+        f"<caption>\n{caption or '(keine Beschreibung)'}\n</caption>\n"
+        f"{transcript_block}\n{frames_note}\n"
+        f"Erstelle daraus das Rezept.{hint}"
+    )
 
 
-def extract_recipe(
-    client: anthropic.Anthropic,
-    *,
-    model: str,
-    effort: str,
-    user_content: list[dict],
-) -> tuple[RecipeExtraction, str]:
-    """Gibt das Rezept und das tatsächlich genutzte Modell zurück."""
-    response = client.beta.messages.parse(
-        model=model,
-        max_tokens=16000,
-        thinking={"type": "adaptive"},
-        output_config={"effort": effort},
-        # Falls die Sicherheitsprüfung des Modells fälschlich anschlägt, übernimmt automatisch ein Ersatzmodell
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_content}],
-        output_format=RecipeExtraction,
-    )
-    if response.stop_reason == "refusal":
-        raise ExtractionRefused("Die KI hat das Rezept abgelehnt.")
-    if response.stop_reason == "max_tokens" or response.parsed_output is None:
-        raise RuntimeError(f"KI-Antwort unvollständig (stop_reason={response.stop_reason}).")
-    log.info(
-        "Claude: %s in / %s out Tokens, Modell %s",
-        response.usage.input_tokens, response.usage.output_tokens, response.model,
-    )
-    return response.parsed_output, response.model
+def _b64(data: bytes) -> str:
+    return base64.standard_b64encode(data).decode()
+
+
+# ---------------------------------------------------------------------------
+# Ollama (lokal)
+# ---------------------------------------------------------------------------
+def _inline_refs(schema: dict) -> dict:
+    """Pydantic-Schema ohne $ref/$defs, damit jede Ollama-Version es als Ausgabeformat versteht."""
+    defs = schema.get("$defs", {})
+
+    def resolve(node):
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return resolve(defs[node["$ref"].split("/")[-1]])
+            return {k: resolve(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [resolve(v) for v in node]
+        return node
+
+    return resolve(schema)
+
+
+RECIPE_SCHEMA = _inline_refs(RecipeExtraction.model_json_schema())
+
+
+class OllamaExtractor:
+    def __init__(self, base_url: str, model: str, num_ctx: int = 16384, timeout: float = 1800):
+        self.model = model
+        self.num_ctx = num_ctx
+        self.http = httpx.Client(base_url=base_url.rstrip("/"), timeout=httpx.Timeout(timeout, connect=10))
+
+    def check(self) -> None:
+        """Prüft beim Start, ob Ollama läuft und das Modell geladen ist."""
+        try:
+            tags = self.http.get("/api/tags").json().get("models", [])
+        except httpx.HTTPError as exc:
+            raise AIUnavailable(f"Ollama unter {self.http.base_url} nicht erreichbar: {exc}") from exc
+        names = {m.get("name") for m in tags} | {m.get("model") for m in tags}
+        if self.model not in names and f"{self.model}:latest" not in names:
+            raise AIConfigError(
+                f"Ollama-Modell '{self.model}' fehlt. Auf dem Server ausführen: ollama pull {self.model}"
+            )
+
+    def extract(self, prompt: str, frames: list[Frame]) -> tuple[RecipeExtraction, str]:
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "think": False,
+            "format": RECIPE_SCHEMA,
+            "keep_alive": "10m",
+            "options": {"temperature": 0.2, "num_ctx": self.num_ctx},
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": prompt + "\n\nAntworte ausschließlich mit dem JSON-Objekt.",
+                    "images": [_b64(f.jpeg) for f in frames],
+                },
+            ],
+        }
+        last_error: Exception | None = None
+        for attempt in range(2):  # kleine Modelle liefern gelegentlich unvollständiges JSON
+            try:
+                resp = self.http.post("/api/chat", json=payload)
+            except httpx.TimeoutException as exc:
+                raise AIUnavailable("Die lokale KI hat zu lange gebraucht.") from exc
+            except httpx.HTTPError as exc:
+                raise AIUnavailable(f"Ollama nicht erreichbar: {exc}") from exc
+            if resp.status_code == 404:
+                raise AIConfigError(f"Ollama-Modell '{self.model}' fehlt. Ausführen: ollama pull {self.model}")
+            if resp.status_code >= 500:
+                raise AIUnavailable(f"Ollama-Fehler {resp.status_code}: {resp.text[:200]}")
+            resp.raise_for_status()
+            data = resp.json()
+            text = (data.get("message") or {}).get("content", "")
+            try:
+                recipe = RecipeExtraction.model_validate_json(text)
+            except ValidationError as exc:
+                last_error = exc
+                log.warning("Ollama-Antwort ungültig (Versuch %s): %s", attempt + 1, str(exc)[:200])
+                continue
+            log.info(
+                "Ollama %s: %s Prompt- / %s Antwort-Tokens in %.0f s",
+                self.model, data.get("prompt_eval_count"), data.get("eval_count"),
+                (data.get("total_duration") or 0) / 1e9,
+            )
+            return recipe, f"ollama:{self.model}"
+        raise RuntimeError(f"Die lokale KI hat kein gültiges Rezept geliefert: {str(last_error)[:200]}")
+
+
+# ---------------------------------------------------------------------------
+# Claude (Anthropic-API, optional)
+# ---------------------------------------------------------------------------
+class ClaudeExtractor:
+    def __init__(self, model: str, effort: str):
+        import anthropic  # nur nötig, wenn Claude genutzt wird
+
+        self._anthropic = anthropic
+        self.client = anthropic.Anthropic(max_retries=4)
+        self.model = model
+        self.effort = effort
+
+    def check(self) -> None:
+        pass
+
+    def extract(self, prompt: str, frames: list[Frame]) -> tuple[RecipeExtraction, str]:
+        a = self._anthropic
+        content: list[dict] = []
+        for frame in frames:
+            content.append({"type": "text", "text": f"Standbild bei {frame.seconds:.0f} s:"})
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(frame.jpeg)}})
+        content.append({"type": "text", "text": prompt})
+        try:
+            response = self.client.beta.messages.parse(
+                model=self.model,
+                max_tokens=16000,
+                thinking={"type": "adaptive"},
+                output_config={"effort": self.effort},
+                # Falls die Sicherheitsprüfung des Modells fälschlich anschlägt, übernimmt automatisch ein Ersatzmodell
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+                system=SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": content}],
+                output_format=RecipeExtraction,
+            )
+        except (a.RateLimitError, a.APIConnectionError, a.InternalServerError) as exc:
+            raise AIUnavailable(f"Claude vorübergehend nicht erreichbar: {exc}") from exc
+        except a.AuthenticationError as exc:
+            raise AIConfigError("Der Anthropic-API-Schlüssel auf dem Server ist ungültig.") from exc
+        if response.stop_reason == "refusal":
+            raise ExtractionRefused("Die KI hat das Rezept abgelehnt.")
+        if response.stop_reason == "max_tokens" or response.parsed_output is None:
+            raise RuntimeError(f"KI-Antwort unvollständig (stop_reason={response.stop_reason}).")
+        log.info("Claude: %s in / %s out Tokens, Modell %s",
+                 response.usage.input_tokens, response.usage.output_tokens, response.model)
+        return response.parsed_output, response.model
+
+
+def make_extractor(settings) -> "OllamaExtractor | ClaudeExtractor":
+    if settings.ai_provider == "claude":
+        return ClaudeExtractor(settings.claude_model, settings.claude_effort)
+    if settings.ai_provider == "ollama":
+        return OllamaExtractor(settings.ollama_url, settings.ollama_model, settings.ollama_num_ctx)
+    raise SystemExit(f"Unbekannter KI_ANBIETER '{settings.ai_provider}' (erlaubt: ollama, claude)")

@@ -11,10 +11,9 @@ import logging
 import tempfile
 from pathlib import Path
 
-import anthropic
-
 from . import pipeline, urls
 from .config import Settings
+from .extract import make_extractor
 
 
 def main() -> None:
@@ -27,11 +26,13 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = Settings.from_env(require_supabase=False)
-    client = None if args.ohne_ki else anthropic.Anthropic()
+    extractor = None if args.ohne_ki else make_extractor(settings)
+    if extractor:
+        extractor.check()
     url = urls.extract_first_url(args.url) or args.url
 
     with tempfile.TemporaryDirectory() as tmp:
-        result = pipeline.run(url, Path(tmp), settings, client=client, category_hint=args.kategorie)
+        result = pipeline.run(url, Path(tmp), settings, extractor=extractor, category_hint=args.kategorie)
 
     if args.bilder:
         args.bilder.mkdir(parents=True, exist_ok=True)

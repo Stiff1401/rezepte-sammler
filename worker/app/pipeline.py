@@ -7,11 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-import anthropic
-
 from . import media, transcribe
 from .config import Settings
-from .extract import NotARecipe, RecipeExtraction, build_user_content, extract_recipe
+from .extract import NotARecipe, RecipeExtraction, build_prompt
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +31,7 @@ def run(
     workdir: Path,
     settings: Settings,
     *,
-    client: anthropic.Anthropic | None,
+    extractor,  # OllamaExtractor | ClaudeExtractor | None (None = ohne KI)
     category_hint: str | None = None,
     progress: Progress = lambda _msg: None,
 ) -> PipelineResult:
@@ -53,11 +51,11 @@ def run(
         cover, cover_mime = reel.frames[0].jpeg, "image/jpeg"
 
     recipe = model = None
-    if client is not None:
+    if extractor is not None:
         if not reel.caption and not transcript and not reel.frames:
             raise NotARecipe("Im Reel wurden weder Beschreibung noch Sprache noch Bilder gefunden.")
         progress("Rezept wird erstellt")
-        content = build_user_content(
+        prompt = build_prompt(
             url=url,
             author=reel.author,
             title=reel.title,
@@ -66,7 +64,7 @@ def run(
             frames=reel.frames,
             category_hint=category_hint,
         )
-        recipe, model = extract_recipe(client, model=settings.claude_model, effort=settings.claude_effort, user_content=content)
+        recipe, model = extractor.extract(prompt, reel.frames)
         if not recipe.is_recipe:
             raise NotARecipe("In diesem Reel wurde kein Rezept gefunden.")
         if category_hint:

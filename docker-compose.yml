@@ -8,6 +8,9 @@ services:
     env_file: .env
     volumes:
       - whisper-models:/models   # Whisper-Modell nur einmal herunterladen
+    # Damit der Container Ollama auf dem Server selbst erreicht (OLLAMA_URL=http://host.docker.internal:11434)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Läuft Supabase auf demselben Server, kann der Worker über dessen Docker-Netz
     # direkt "http://kong:8000" erreichen. Dafür den Block unten aktivieren und
     # den Netzwerknamen mit `docker network ls` prüfen (meist supabase_default).

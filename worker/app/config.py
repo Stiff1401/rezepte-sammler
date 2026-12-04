@@ -15,6 +15,10 @@ def _int(name: str, default: int) -> int:
 class Settings:
     supabase_url: str
     supabase_service_key: str
+    ai_provider: str
+    ollama_url: str
+    ollama_model: str
+    ollama_num_ctx: int
     claude_model: str
     claude_effort: str
     whisper_model: str
@@ -34,11 +38,15 @@ class Settings:
         return cls(
             supabase_url=url,
             supabase_service_key=key,
+            ai_provider=os.environ.get("KI_ANBIETER", "ollama").strip().lower(),
+            ollama_url=os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434"),
+            ollama_model=os.environ.get("OLLAMA_MODEL", "qwen3-vl:8b-instruct"),
+            ollama_num_ctx=_int("OLLAMA_NUM_CTX", 16384),
             claude_model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
             claude_effort=os.environ.get("CLAUDE_EFFORT", "medium"),
             whisper_model=os.environ.get("WHISPER_MODEL", "small"),
             whisper_compute_type=os.environ.get("WHISPER_COMPUTE_TYPE", "int8"),
-            frame_count=_int("FRAME_COUNT", 6),
+            frame_count=_int("FRAME_COUNT", 4),
             poll_seconds=_int("POLL_SECONDS", 5),
             max_video_seconds=_int("MAX_VIDEO_SECONDS", 900),
             image_bucket=os.environ.get("IMAGE_BUCKET", "rezept-bilder"),

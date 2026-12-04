@@ -147,7 +147,7 @@ create index import_jobs_status_created_idx on public.import_jobs (status, creat
 create index import_jobs_requested_by_idx on public.import_jobs (requested_by, created_at desc);
 
 -- Holt den ältesten wartenden Auftrag und sperrt ihn (mehrere Worker möglich).
--- Hängengebliebene Aufträge (> 15 Min. "laeuft") werden erneut versucht, maximal 3 Versuche.
+-- Hängengebliebene Aufträge (> 45 Min. "laeuft", lokale KI auf CPU kann dauern) werden erneut versucht, maximal 3 Versuche.
 create or replace function public.claim_import_job()
 returns setof public.import_jobs
 language plpgsql
@@ -160,7 +160,7 @@ begin
          error = coalesce(error, 'Abbruch nach mehreren Versuchen'),
          finished_at = now()
    where status = 'laeuft'
-     and started_at < now() - interval '15 minutes'
+     and started_at < now() - interval '45 minutes'
      and attempts >= 3;
 
   return query
@@ -174,7 +174,7 @@ begin
      select id
        from public.import_jobs
       where status = 'wartend'
-         or (status = 'laeuft' and started_at < now() - interval '15 minutes')
+         or (status = 'laeuft' and started_at < now() - interval '45 minutes')
       order by created_at
       limit 1
       for update skip locked

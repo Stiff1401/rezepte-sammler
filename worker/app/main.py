@@ -10,12 +10,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import anthropic
 from supabase import Client, create_client
 
 from . import media, pipeline, urls
 from .config import Settings
-from .extract import ExtractionRefused, NotARecipe
+from .extract import AIConfigError, AIUnavailable, ExtractionRefused, NotARecipe, make_extractor
 
 log = logging.getLogger("worker")
 
@@ -37,7 +36,7 @@ class Worker:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.db: Client = create_client(settings.supabase_url, settings.supabase_service_key)
-        self.claude = anthropic.Anthropic(max_retries=4)
+        self.extractor = make_extractor(settings)
 
     # -- Datenbank-Helfer ---------------------------------------------------
     def _update_job(self, job_id: str, **fields) -> None:
@@ -80,7 +79,7 @@ class Worker:
 
                 result = pipeline.run(
                     url, workdir, self.settings,
-                    client=self.claude, category_hint=job.get("category_hint"), progress=progress,
+                    extractor=self.extractor, category_hint=job.get("category_hint"), progress=progress,
                 )
 
                 progress("Rezept wird gespeichert")
@@ -135,23 +134,28 @@ class Worker:
 
         except (media.ReelUnavailable, NotARecipe, ExtractionRefused) as exc:
             self._fail(job_id, str(exc))
-        except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.InternalServerError) as exc:
-            log.warning("Vorübergehender KI-Fehler: %s", exc)
+        except AIUnavailable as exc:
+            log.warning("KI vorübergehend nicht verfügbar: %s", exc)
             if job.get("attempts", 1) < MAX_ATTEMPTS:
                 self._update_job(job_id, status="wartend", progress="Wird gleich erneut versucht", started_at=None)
                 time.sleep(30)
             else:
                 self._fail(job_id, "Die KI war mehrfach nicht erreichbar. Bitte später erneut versuchen.")
-        except anthropic.AuthenticationError:
-            log.error("ANTHROPIC_API_KEY ungültig")
-            self._fail(job_id, "Der KI-Schlüssel auf dem Server ist ungültig.")
+        except AIConfigError as exc:
+            log.error("%s", exc)
+            self._fail(job_id, str(exc))
         except Exception as exc:  # noqa: BLE001
             log.exception("Unerwarteter Fehler")
             self._fail(job_id, f"Unerwarteter Fehler: {type(exc).__name__}: {str(exc)[:300]}")
 
     def loop(self) -> None:
         hb = Path(self.settings.heartbeat_file)
-        log.info("Worker läuft, prüfe alle %ss auf neue Aufträge", self.settings.poll_seconds)
+        log.info("Worker läuft (KI: %s), prüfe alle %ss auf neue Aufträge",
+                 self.settings.ai_provider, self.settings.poll_seconds)
+        try:
+            self.extractor.check()
+        except (AIUnavailable, AIConfigError) as exc:
+            log.error("KI-Prüfung beim Start: %s", exc)  # Worker läuft trotzdem weiter
         while not _stop:
             hb.touch()
             try:
