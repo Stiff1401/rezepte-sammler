@@ -24,6 +24,7 @@ class Settings:
     whisper_model: str
     whisper_compute_type: str
     frame_count: int
+    frame_width: int
     poll_seconds: int
     max_video_seconds: int
     image_bucket: str
@@ -47,6 +48,7 @@ class Settings:
             whisper_model=os.environ.get("WHISPER_MODEL", "small"),
             whisper_compute_type=os.environ.get("WHISPER_COMPUTE_TYPE", "int8"),
             frame_count=_int("FRAME_COUNT", 4),
+            frame_width=_int("FRAME_WIDTH", 512),
             poll_seconds=_int("POLL_SECONDS", 5),
             max_video_seconds=_int("MAX_VIDEO_SECONDS", 900),
             image_bucket=os.environ.get("IMAGE_BUCKET", "rezept-bilder"),

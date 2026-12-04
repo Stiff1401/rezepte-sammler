@@ -44,7 +44,7 @@ def run(
         audio = media.decode_audio(reel.video_path)
         transcript = transcribe.transcribe(audio, settings.whisper_model, settings.whisper_compute_type)
         progress("Standbilder werden erstellt")
-        reel.frames = media.extract_frames(reel.video_path, reel.duration, settings.frame_count)
+        reel.frames = media.extract_frames(reel.video_path, reel.duration, settings.frame_count, settings.frame_width)
 
     cover, cover_mime = reel.thumbnail, reel.thumbnail_mime
     if not cover and reel.frames:
