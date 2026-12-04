@@ -18,9 +18,9 @@ export default defineConfig({
         background_color: '#0e0e10',
         theme_color: '#0e0e10',
         icons: [
-          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: '/icons/icon-192-v2.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icons/icon-512-v2.png', sizes: '512x512', type: 'image/png' },
+          { src: '/icons/icon-maskable-512-v2.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
         // Android: "Teilen" in Instagram/Facebook → Rezepte. Der Link kommt als Text oder URL.
         share_target: {
