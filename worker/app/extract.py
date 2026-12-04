@@ -56,7 +56,7 @@ Quellen und wie viel du ihnen trauen kannst:
 
 Regeln:
 - Schreibe alles auf Deutsch. Übersetze fremdsprachige Rezepte sinngemäß und nutze deutsche Zutatennamen, die man im deutschen Supermarkt findet.
-- Rechne in metrische Einheiten um (g, ml, °C). Cups, oz, sticks und °F umrechnen; Löffelmaße als EL/TL.
+- Alle Mengen in deutschen Einheiten: g, kg, ml, l, EL, TL, Prise, Stück, Zehe, Dose, Päckchen, Bund. Niemals cup, oz, lb, tbsp, tsp, stick, °F oder inch. Beispiele: 1 cup Mehl = 125 g, 1 cup Zucker = 200 g, 1 cup Milch = 240 ml, 1 tbsp = 1 EL, 1 tsp = 1 TL, 350 °F = 175 °C. Die Einheit gehört in das Feld unit, nicht in amount.
 - Erfinde nichts stillschweigend. Wenn du etwas ergänzen musst, schreibe es in die note ("vermutlich") und setze needs_review auf true.
 - Wenn Caption und Gesprochenes/Bilder sich widersprechen (z. B. 1 TL Salz vs. 2 TL), übernimm die Caption und schreibe einen kurzen Hinweis in review_notes, z. B. "Salz: Beschreibung 1 TL, im Video 2 TL".
 - Fehlen Mengen oder wichtige Schritte, setze needs_review auf true und erkläre es in review_notes.
