@@ -1,0 +1,26 @@
+# Import-Worker für den Rezepte Sammler.
+# Supabase läuft separat (self-hosted). Der Worker braucht nur URL und service_role-Schlüssel.
+services:
+  rezepte-worker:
+    build: ./worker
+    container_name: rezepte-worker
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - whisper-models:/models   # Whisper-Modell nur einmal herunterladen
+    # Läuft Supabase auf demselben Server, kann der Worker über dessen Docker-Netz
+    # direkt "http://kong:8000" erreichen. Dafür den Block unten aktivieren und
+    # den Netzwerknamen mit `docker network ls` prüfen (meist supabase_default).
+    # networks: [supabase]
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+volumes:
+  whisper-models:
+
+# networks:
+#   supabase:
+#     external: true
+#     name: supabase_default
