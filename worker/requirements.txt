@@ -1,0 +1,8 @@
+anthropic==2.17.0          # nur für KI_ANBIETER=claude
+httpx>=0.28
+supabase==2.34.1
+faster-whisper==1.2.1
+numpy==2.5.5
+pydantic==2.14.4
+# yt-dlp wird beim Container-Start aktualisiert (Instagram/Facebook ändern sich oft)
+yt-dlp>=2026.11.23

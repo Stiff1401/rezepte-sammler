@@ -1,0 +1,41 @@
+# Import-Worker und App für den Rezepte Sammler.
+# Supabase läuft separat (self-hosted). Der Worker braucht nur URL und service_role-Schlüssel.
+services:
+  rezepte-worker:
+    build: ./worker
+    container_name: rezepte-worker
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - whisper-models:/models   # Whisper-Modell nur einmal herunterladen
+    # Damit der Container Ollama auf dem Server selbst erreicht (OLLAMA_URL=http://host.docker.internal:11434)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Läuft Supabase auf demselben Server, kann der Worker über dessen Docker-Netz
+    # direkt "http://kong:8000" erreichen. Dafür den Block unten aktivieren und
+    # den Netzwerknamen mit `docker network ls` prüfen (meist supabase_default).
+    # networks: [supabase]
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  # Die App (PWA). Bekommt nur die öffentliche Adresse und den anon-Schlüssel, nie den service_role-Schlüssel.
+  # Davor gehört ein HTTPS-Proxy (z. B. Nginx Proxy Manager), sonst lässt sich die App nicht installieren.
+  rezepte-app:
+    build: ./web
+    container_name: rezepte-app
+    restart: unless-stopped
+    environment:
+      SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL:-}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+    ports:
+      - "8080:80"
+
+volumes:
+  whisper-models:
+
+# networks:
+#   supabase:
+#     external: true
+#     name: supabase_default
