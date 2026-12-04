@@ -256,7 +256,7 @@ class ClaudeExtractor:
 # Google Gemini (kostenlose Stufe reicht für ein paar Rezepte am Tag)
 # ---------------------------------------------------------------------------
 class GeminiExtractor:
-    def __init__(self, model: str):
+    def __init__(self, model: str, fallback_model: str = ""):
         import os
 
         from google import genai  # nur nötig, wenn Gemini genutzt wird
@@ -269,9 +269,24 @@ class GeminiExtractor:
         self._types = types
         self.client = genai.Client(api_key=key)
         self.model = model
+        # Bei "high demand" (503) oder Minutenlimit (429) einmal mit einem anderen Gratis-Modell versuchen
+        self.models = [m for m in dict.fromkeys([model, fallback_model]) if m]
 
     def check(self) -> None:
         pass
+
+    def _generate(self, contents, config):
+        """Erst das Hauptmodell, bei Überlastung (503) oder Limit (429) das Ersatzmodell."""
+        errors = self._errors
+        for i, model in enumerate(self.models):
+            try:
+                return self.client.models.generate_content(model=model, contents=contents, config=config), model
+            except errors.APIError as exc:
+                if exc.code in (429, 500, 503) and i + 1 < len(self.models):
+                    log.warning("Gemini %s ausgelastet (%s), versuche %s", model, exc.code, self.models[i + 1])
+                    continue
+                raise
+        raise AssertionError("unreachable")
 
     def extract(self, prompt: str, frames: list[Frame]) -> tuple[RecipeExtraction, str]:
         t, errors = self._types, self._errors
@@ -289,7 +304,7 @@ class GeminiExtractor:
         last_error: Exception | None = None
         for attempt in range(2):
             try:
-                resp = self.client.models.generate_content(model=self.model, contents=contents, config=config)
+                resp, model = self._generate(contents, config)
             except errors.ServerError as exc:
                 raise AIUnavailable(f"Gemini vorübergehend nicht erreichbar: {exc}") from exc
             except errors.ClientError as exc:
@@ -311,15 +326,15 @@ class GeminiExtractor:
                 log.warning("Gemini-Antwort ungültig (Versuch %s): %s", attempt + 1, str(exc)[:200])
                 continue
             usage = resp.usage_metadata
-            log.info("Gemini %s: %s Prompt- / %s Antwort-Tokens", self.model,
+            log.info("Gemini %s: %s Prompt- / %s Antwort-Tokens", model,
                      getattr(usage, "prompt_token_count", None), getattr(usage, "candidates_token_count", None))
-            return recipe, f"gemini:{self.model}"
+            return recipe, f"gemini:{model}"
         raise RuntimeError(f"Gemini hat kein gültiges Rezept geliefert: {str(last_error)[:200]}")
 
 
 def make_extractor(settings) -> "OllamaExtractor | ClaudeExtractor | GeminiExtractor":
     if settings.ai_provider == "gemini":
-        return GeminiExtractor(settings.gemini_model)
+        return GeminiExtractor(settings.gemini_model, settings.gemini_fallback_model)
     if settings.ai_provider == "claude":
         return ClaudeExtractor(settings.claude_model, settings.claude_effort)
     if settings.ai_provider == "ollama":
