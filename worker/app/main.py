@@ -22,6 +22,10 @@ MAX_ATTEMPTS = 3
 _stop = False
 
 
+class JobCancelled(Exception):
+    """Der Auftrag wurde in der App gelöscht, während er lief."""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -64,7 +68,9 @@ class Worker:
 
         def progress(msg: str) -> None:
             log.info("  %s", msg)
-            self._update_job(job_id, progress=msg)
+            rows = self.db.table("import_jobs").update({"progress": msg}).eq("id", job_id).execute().data
+            if not rows:
+                raise JobCancelled()
 
         try:
             with tempfile.TemporaryDirectory(prefix="reel-") as tmp:
@@ -132,6 +138,8 @@ class Worker:
                 self._finish(job_id, recipe_id, "Fertig")
                 log.info("  Rezept angelegt: %s (%s)", r.title, recipe_id)
 
+        except JobCancelled:
+            log.info("  Auftrag wurde in der App gelöscht, Ergebnis wird verworfen")
         except (media.ReelUnavailable, NotARecipe, ExtractionRefused) as exc:
             self._fail(job_id, str(exc))
         except AIUnavailable as exc:
