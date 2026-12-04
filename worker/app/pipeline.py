@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import media, transcribe
+from . import media, transcribe, units
 from .config import Settings
 from .extract import NotARecipe, RecipeExtraction, build_prompt
 
@@ -67,6 +67,7 @@ def run(
         recipe, model = extractor.extract(prompt, reel.frames)
         if not recipe.is_recipe:
             raise NotARecipe("In diesem Reel wurde kein Rezept gefunden.")
+        units.normalize_recipe(recipe)  # cups/oz/°F usw. sicher in deutsche Einheiten
         if category_hint:
             recipe.category = category_hint  # Vorgabe des Nutzers gewinnt immer
 
