@@ -22,6 +22,7 @@ class Settings:
     claude_model: str
     claude_effort: str
     gemini_model: str
+    gemini_fallback_model: str
     whisper_model: str
     whisper_compute_type: str
     frame_count: int
@@ -47,6 +48,7 @@ class Settings:
             claude_model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
             claude_effort=os.environ.get("CLAUDE_EFFORT", "medium"),
             gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            gemini_fallback_model=os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash"),
             whisper_model=os.environ.get("WHISPER_MODEL", "small"),
             whisper_compute_type=os.environ.get("WHISPER_COMPUTE_TYPE", "int8"),
             frame_count=_int("FRAME_COUNT", 4),
