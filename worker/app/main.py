@@ -12,7 +12,7 @@ from pathlib import Path
 
 from supabase import Client, create_client
 
-from . import media, pipeline, urls
+from . import media, pipeline, transcribe, urls
 from .config import Settings
 from .extract import AIConfigError, AIUnavailable, ExtractionRefused, NotARecipe, make_extractor
 
@@ -148,6 +148,37 @@ class Worker:
             log.exception("Unerwarteter Fehler")
             self._fail(job_id, f"Unerwarteter Fehler: {type(exc).__name__}: {str(exc)[:300]}")
 
+    def resume_interrupted(self) -> None:
+        """Aufträge, die beim letzten Stopp mitten in der Arbeit waren, sofort wieder einreihen.
+
+        Es läuft genau ein Worker; was beim Start noch auf "laeuft" steht, wurde also unterbrochen
+        (z. B. durch docker compose restart) und müsste sonst 45 Minuten warten.
+        """
+        try:
+            rows = (
+                self.db.table("import_jobs")
+                .update({"status": "wartend", "started_at": None, "progress": "Wird fortgesetzt"})
+                .eq("status", "laeuft")
+                .execute()
+                .data
+            )
+            if rows:
+                log.info("%s unterbrochene(n) Auftrag/Aufträge wieder eingereiht", len(rows))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Unterbrochene Aufträge konnten nicht zurückgesetzt werden: %s", exc)
+
+    def warm_up(self) -> None:
+        """Whisper-Modell gleich beim Start laden (beim ersten Mal ~500 MB Download).
+
+        So hängt ein langsamer Download nicht mitten in einem Auftrag, und das Log zeigt sofort, ob es klappt.
+        """
+        log.info("Lade Spracherkennung vorab ...")
+        try:
+            transcribe._get_model(self.settings.whisper_model, self.settings.whisper_compute_type)
+            log.info("Spracherkennung bereit")
+        except Exception as exc:  # noqa: BLE001
+            log.error("Spracherkennung konnte nicht geladen werden: %s", exc)
+
     def loop(self) -> None:
         hb = Path(self.settings.heartbeat_file)
         log.info("Worker läuft (KI: %s), prüfe alle %ss auf neue Aufträge",
@@ -156,6 +187,8 @@ class Worker:
             self.extractor.check()
         except (AIUnavailable, AIConfigError) as exc:
             log.error("KI-Prüfung beim Start: %s", exc)  # Worker läuft trotzdem weiter
+        self.resume_interrupted()
+        self.warm_up()
         while not _stop:
             hb.touch()
             try:
